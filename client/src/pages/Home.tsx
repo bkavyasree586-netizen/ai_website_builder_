@@ -1,34 +1,23 @@
-// import { useNavigate } from 'react-router-dom'
-import { Loader2 } from 'lucide-react'
-// import { toast } from 'sonner';
-// import API from '../config/axios'
-// import { authClient } from '../lib/authclient'
+import { useNavigate } from 'react-router-dom';
+import { Loader2, ArrowRight, WandSparkles } from 'lucide-react';
 import React, { useState } from "react";
-import {
-  ArrowRight,
-  WandSparkles,
-} from "lucide-react";
 
 
 
 function Home() {
+  const navigate = useNavigate();
+  const [text, setText] = useState<string>('');
+  const [Loading, setLoading] = useState<boolean>(false);
 
-  
-const [text, setText] = useState<string>('');
-const [Loading,setLoading]=useState<boolean>(false)
-
-
-  const onSubmitHandler= async (e:React.FormEvent)=>{
-    e.preventDefault()
-    setLoading(true)
-    await setTimeout(() => {
-        setLoading(false)
-        setText('')
-    }, 5000)
-    console.log("Loading is set to be True") 
-
-
-  }
+  const onSubmitHandler = (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setTimeout(() => {
+      setLoading(false);
+      setText('');
+      navigate('/projects/demo-123');
+    }, 5000);
+  };
 
   const brands = [
     "Framer",

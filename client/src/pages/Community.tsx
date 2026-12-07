@@ -1,12 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate,Link } from 'react-router-dom';
-import { Loader2Icon, TrashIcon } from 'lucide-react';
-// import { toast } from 'sonner';
-// import API from '../config/axios';
-// import Footer from '../components/Footer';
+import { useEffect, useState } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
+import { Loader2Icon } from 'lucide-react';
 import type { Project } from '../types/index.ts';
 import Footer from '../components/Footer.tsx';
-import {dummyProjects} from '../assets/types.ts'
+import { dummyProjects } from '../assets/types.ts';
 
 export default function Community() {
     const [Loading, setLoading] = useState(true);

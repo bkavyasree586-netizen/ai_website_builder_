@@ -1,4 +1,4 @@
-import React, {
+import {
   forwardRef,
   useEffect,
   useImperativeHandle,
@@ -49,25 +49,17 @@ const ProjectPreview = forwardRef<ProjectPreviewRef, ProjectPreviewProps>(
         const doc = iframeRef.current?.contentDocument;
         if (!doc) return undefined;
 
-        // 1. Remove element selection outlines and data attributes
-        const selectedElements = doc.querySelectorAll(
-          '.ai-selected-element, [data-ai-selected]'
-        );
-        selectedElements.forEach((el) => {
+        const clone = doc.documentElement.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll('.ai-selected-element,[data-ai-selected]').forEach((el) => {
           el.classList.remove('ai-selected-element');
           el.removeAttribute('data-ai-selected');
           (el as HTMLElement).style.outline = '';
         });
 
-        // 2. Remove injected style and editor scripts
-        const previewStyle = doc.getElementById('ai-preview-style');
-        if (previewStyle) previewStyle.remove();
+        clone.querySelector('#ai-preview-style')?.remove();
+        clone.querySelector('#ai-preview-script')?.remove();
 
-        const previewScript = doc.getElementById('ai-preview-script');
-        if (previewScript) previewScript.remove();
-
-        // 3. Serialize and return clean HTML document string
-        return doc.documentElement.outerHTML;
+        return '<!DOCTYPE html>\n' + clone.outerHTML;
       },
     }));
 

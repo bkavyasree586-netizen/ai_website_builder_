@@ -50,8 +50,8 @@ export default function MyProject() {
             {/* Project Cards Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {projects.map((project) => {
-                const code = project.currentCode || (project as any).current_code;
-                const promptText = project.initialPrompt || (project as any).initial_prompt;
+                const code = project.current_code;
+                const promptText = project.initial_prompt;
 
                 return (
                   <div

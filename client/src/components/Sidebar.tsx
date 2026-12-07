@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bot, Send } from 'lucide-react';
 import { toast } from 'sonner';
-import {type Message, type Project } from '../types/index.ts';
+import { type Message, type Project, type Version } from '../types/index.ts';
 
 interface SidebarProps {
   isMenuOpen: boolean;
@@ -50,7 +50,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       prev
         ? {
             ...prev,
-            conversations: [...(prev.conversation || []), userMessage],
+            conversation: [...(prev.conversation || []), userMessage],
           }
         : null
     );
@@ -65,14 +65,26 @@ const Sidebar: React.FC<SidebarProps> = ({
         timestamp: new Date().toISOString(),
       };
 
-      setProject((prev) =>
-        prev
-          ? {
-              ...prev,
-              conversations: [...(prev.conversation || []), assistantMessage],
-            }
-          : null
-      );
+      setProject((prev) => {
+        if (!prev) return null;
+        const code = (prev.current_code ?? '').replace(
+          '</body>',
+          `<p style="text-align:center;color:#a5b4fc">Revision: ${userPrompt.replace(/[<>&]/g, '')}</p></body>`
+        );
+        const v: Version = {
+          id: `v-${Date.now()}`,
+          code,
+          description: userPrompt,
+          timestamp: new Date().toISOString(),
+        };
+        return {
+          ...prev,
+          current_code: code,
+          current_version_index: v.id,
+          versions: [...prev.versions, v],
+          conversation: [...prev.conversation, assistantMessage],
+        };
+      });
 
       setIsGenerating(false);
       toast.success('UI updated!');

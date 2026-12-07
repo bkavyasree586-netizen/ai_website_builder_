@@ -3,9 +3,9 @@ import { NavLink } from "react-router-dom";
 import { Zap, Menu, X, ChevronRight } from "lucide-react";
 
 export default function Navbar() {
-  const [isSignedIn, setIsSignedIn] = useState(false);
+  const [isSignedIn] = useState(false);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
-  const [credicts, setCredicts] = useState<number>(20);
+  const [credicts] = useState<number>(20);
 
   const navLinks = [
     { name: "Home", link: "/" },

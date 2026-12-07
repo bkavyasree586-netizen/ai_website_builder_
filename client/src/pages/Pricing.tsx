@@ -1,9 +1,5 @@
 
 import React, { useState } from 'react';
-// import { toast } from 'sonner';
-// import API from '../config/axios';
-// import { authClient } from '../lib/authclient';
-// import Footer from '../components/Footer';
 import { appPlans } from '../assets/types';
 import Footer from '../components/Footer';
 
@@ -19,28 +15,8 @@ interface Plan {
 const Pricing: React.FC = () => {
   const [plans] = useState<Plan[]>(appPlans);
 
-  // Fetch session data from Better Auth client
-//   const { data: session } = authClient.useSession();
-
   // Handle Stripe checkout purchase
-  const handlePurchase = async (planId: string) => {
-    // try {
-    //   if (!session?.user) {
-    //     toast.error('Please login to purchase credits');
-    //     return;
-    //   }
-
-    //   const { data } = await API.post('/api/user/purchase-credits', { planId });
-
-    //   if (data?.paymentLink) {
-    //     window.location.href = data.paymentLink;
-    //   }
-    // } catch (error: any) {
-    //   toast.error(
-    //     error?.response?.data?.message || error.message || 'Failed to initiate purchase'
-    //   );
-    //   console.log(error);
-    // }
+  const handlePurchase = async (_planId: string) => {
   };
 
   return (
@@ -48,7 +24,7 @@ const Pricing: React.FC = () => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
         {/* Header Section */}
         <div className="text-center max-w-3xl mx-auto space-y-4">
-          <h2 className="text-3xl md:xl sm:text-5xl font-bold tracking-tight text-white">
+          <h2 className="text-3xl sm:text-5xl font-bold tracking-tight text-white">
             Choose your plan
           </h2>
           <p className="text-gray-400 text-base sm:text-lg">
@@ -67,7 +43,7 @@ const Pricing: React.FC = () => {
                 <h3 className="text-xl font-bold text-white">{plan.name}</h3>
 
                 <div className="flex items-baseline gap-2">
-                  <span className="text-4xl font-extrabold text-white">${plan.price}</span>
+                  <span className="text-4xl font-extrabold text-white">{plan.price}</span>
                   <span className="text-gray-400 text-sm">/ {plan.credits} credits</span>
                 </div>
 

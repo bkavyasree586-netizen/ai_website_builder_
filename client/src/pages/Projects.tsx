@@ -1,9 +1,9 @@
 import React, { useState, useRef } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router-dom';
+import { dummyProjects } from '../assets/types';
 import {
   Loader2,
   Save,
-  Maximize2,
   ArrowBigDown,
   Eye,
   EyeOff,
@@ -15,8 +15,9 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import Sidebar from '../components/Sidebar';
-import ProjectPreview from '../components/ProjectPreview';
-import { type Project } from '../types';
+import ProjectPreview, { type ProjectPreviewRef } from '../components/ProjectPreview';
+import VersionHistory from '../components/VersionHistory';
+import { type Project, type Version } from '../types';
 
 // Dummy initial HTML code to test the live iframe preview
 const dummyHtml = `<!DOCTYPE html>
@@ -52,37 +53,19 @@ const dummyHtml = `<!DOCTYPE html>
 const mockProjectData: Project = {
   id: 'demo-123',
   name: 'Sample Agency Landing Page',
-  initialPrompt: 'Create a modern digital agency landing page with hero section and buttons',
-  currentCode: dummyHtml,
-  currentVersionIndex: 'v1',
+  initial_prompt: 'Create a modern digital agency landing page',
+  current_code: dummyHtml,
+  current_version_index: 'v1',
   isPublished: false,
   userId: 'user-1',
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
-  conversations: [
-    {
-      id: 'c1',
-      role: 'user',
-      content: 'Create a modern digital agency landing page with hero section and buttons',
-      projectId: 'demo-123',
-      timestamp: new Date().toISOString(),
-    },
-    {
-      id: 'c2',
-      role: 'assistant',
-      content: 'I have generated your agency landing page. You can customize elements using the preview canvas.',
-      projectId: 'demo-123',
-      timestamp: new Date().toISOString(),
-    },
+  conversation: [
+    { id: 'c1', role: 'user', content: 'Create a modern digital agency landing page', timestamp: new Date().toISOString() },
+    { id: 'c2', role: 'assistant', content: 'I have generated your landing page.', timestamp: new Date().toISOString() },
   ],
   versions: [
-    {
-      id: 'v1',
-      code: dummyHtml,
-      description: 'Initial AI Generation',
-      projectId: 'demo-123',
-      timestamp: new Date().toISOString(),
-    },
+    { id: 'v1', code: dummyHtml, description: 'Initial AI Generation', timestamp: new Date().toISOString() },
   ],
 };
 
@@ -91,28 +74,34 @@ const Projects: React.FC = () => {
   const navigate = useNavigate();
 
   // Local State (Frontend Only)
-  const [project, setProject] = useState<Project | null>(mockProjectData);
+  // const [project, setProject] = useState<Project | null>(mockProjectData);
+  const [project, setProject] = useState<Project | null>(
+  () => (dummyProjects.find(p => p.id === projectId) as Project | undefined) ?? mockProjectData
+);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [device, setDevice] = useState<'phone' | 'tablet' | 'desktop'>('desktop');
   const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
   // Ref to access code from ProjectPreview
-  const previewRef = useRef<any>(null);
+  const previewRef = useRef<ProjectPreviewRef | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
 
   // Save Function (Mock)
-  const saveProject = () => {
-    if (!previewRef.current) return;
-    const code = previewRef.current.getCode();
-    if (!code) return;
-
-    setIsSaving(true);
-    setTimeout(() => {
-      setProject((prev) => (prev ? { ...prev, currentCode: code } : null));
-      setIsSaving(false);
-      toast.success('Project code saved locally!');
-    }, 600);
-  };
+ const saveProject = () => {
+  const code = previewRef.current?.getCode();
+  if (!code) return;
+  setIsSaving(true);
+  setTimeout(() => {
+    setProject((prev) => {
+      if (!prev) return prev;
+      const v: Version = { id: `v-${Date.now()}`, code, description: 'Manual save', timestamp: new Date().toISOString() };
+      return { ...prev, current_code: code, current_version_index: v.id, versions: [...prev.versions, v] };
+    });
+    setIsSaving(false);
+    toast.success('Saved as a new version');
+  }, 600);
+};
 
   // Download Clean Source Code HTML
   const downloadCode = () => {
@@ -146,6 +135,17 @@ const Projects: React.FC = () => {
       </div>
     );
   }
+
+  const previewVersion = project.versions.find((v) => v.id === previewId);
+  const shownProject = previewVersion ? { ...project, current_code: previewVersion.code } : project;
+
+  const restoreVersion = (v: Version) => {
+    setProject((prev) => prev && { ...prev, current_code: v.code, current_version_index: v.id });
+    setPreviewId(null);
+    toast.success('Version restored');
+  };
+
+
 
   return (
     <div className="flex flex-col h-screen w-full bg-black text-white overflow-hidden">
@@ -269,11 +269,19 @@ const Projects: React.FC = () => {
         <div className="flex-1 overflow-auto bg-gray-950 p-4 flex items-center justify-center">
           <ProjectPreview
             ref={previewRef}
-            project={project}
+            project={shownProject}
             isGenerating={isGenerating}
             device={device}
           />
         </div>
+
+        {/* Version History Panel */}
+        <VersionHistory
+          project={project}
+          previewId={previewId}
+          onPreview={setPreviewId}
+          onRestore={restoreVersion}
+        />
       </div>
     </div>
   );

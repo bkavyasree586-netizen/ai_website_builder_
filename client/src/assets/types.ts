@@ -194,7 +194,7 @@ export const iframeScript = `
 
             // Don't select body or html
             if (!target || target.tagName === 'BODY' || target.tagName === 'HTML') {
-                window.parent.postMessage({ type: 'CLEAR_SELECTION' }, '*');
+                window.parent.postMessage({ type: 'clearSelection' }, '*');
                 return;
             }
 
@@ -205,12 +205,12 @@ export const iframeScript = `
             const computedStyle = window.getComputedStyle(selectedElement);
 
             window.parent.postMessage({
-                type: 'ELEMENT_SELECTED',
+                type: 'elementSelected',
                 payload: {
                 tagName: selectedElement.tagName,
                 className: selectedElement.className,
                 text: selectedElement.innerText,
-                styles: {
+                style: {
                     padding: computedStyle.padding,
                     margin: computedStyle.margin,
                     backgroundColor: computedStyle.backgroundColor,
@@ -222,7 +222,7 @@ export const iframeScript = `
             });
 
             window.addEventListener('message', function (event) {
-            if (event.data.type === 'UPDATE_ELEMENT' && selectedElement) {
+            if (event.data.type === 'updateElement' && selectedElement) {
                 const updates = event.data.payload;
 
                 if (updates.className !== undefined) {
@@ -233,10 +233,10 @@ export const iframeScript = `
                 selectedElement.innerText = updates.text;
                 }
 
-                if (updates.styles) {
-                Object.assign(selectedElement.style, updates.styles);
+                if (updates.style) {
+                Object.assign(selectedElement.style, updates.style);
                 }
-            } else if (event.data.type === 'CLEAR_SELECTION_REQUEST') {
+            } else if (event.data.type === 'clearSelectionRequest') {
                 clearSelected();
 
                 // extra safety: remove our class + outline from any stray elements
