@@ -7,7 +7,6 @@ import Preview from './pages/Preview'
 import Community from './pages/Community'
 import View from './pages/View'
 import Navbar from './components/Navbar'
-import Example from './pages/Example'
 import {useLocation} from 'react-router-dom'
 import {Toaster} from 'sonner'
 
@@ -28,7 +27,6 @@ export default function App() {
         <Route path='/preview/:projectId/:versionId' element={<Preview/>}/>
         <Route path='/community' element={<Community/>}/>
         <Route path='/view/:projectId' element={<View/>}/>
-        <Route path='/example' element={<Example/>}/>
       </Routes>
     </div>
   )

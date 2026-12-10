@@ -1,22 +1,42 @@
 import { useNavigate } from 'react-router-dom';
-import { Loader2, ArrowRight, WandSparkles } from 'lucide-react';
+import { Loader2, ArrowRight, WandSparkles, AlertCircle } from 'lucide-react';
 import React, { useState } from "react";
-
-
+import { toast } from 'sonner';
+import { createProject } from '../lib/api';
+import { getApiErrorMessage } from '../lib/axios';
 
 function Home() {
   const navigate = useNavigate();
   const [text, setText] = useState<string>('');
-  const [Loading, setLoading] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const onSubmitHandler = (e: React.FormEvent) => {
+  const onSubmitHandler = async (e: React.FormEvent) => {
     e.preventDefault();
+    const prompt = text.trim();
+    if (!prompt) {
+      const msg = 'Please describe the website you want to create.';
+      setErrorMsg(msg);
+      toast.error(msg);
+      return;
+    }
+
     setLoading(true);
-    setTimeout(() => {
-      setLoading(false);
+    setErrorMsg(null);
+
+    try {
+      const { projectId, message } = await createProject(prompt);
+      toast.success(message || 'Project created successfully');
       setText('');
-      navigate('/projects/demo-123');
-    }, 5000);
+      window.dispatchEvent(new Event('auth-changed'));
+      navigate(`/projects/${projectId}`);
+    } catch (error) {
+      const msg = getApiErrorMessage(error, 'Failed to create project');
+      setErrorMsg(msg);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const brands = [
@@ -29,7 +49,6 @@ function Home() {
 
   return (
     <div>
-
       {/* Smooth Background Gradient */}
       <div className="pointer-events-none absolute inset-0
         bg-[radial-gradient(ellipse_at_50%_35%,rgba(37,99,235,0.19)_0%,rgba(14,35,75,0.10)_50%,transparent_72%)]" />
@@ -39,9 +58,6 @@ function Home() {
         h-[350px] w-[350px] -translate-x-1/2 rounded-full
         bg-blue-500/[0.08] blur-[120px]
         sm:h-[500px] sm:w-[500px]" />
-
-      {/* Navbar */}
-      
 
       {/* Hero Section */}
       <main className="relative z-10 mx-auto flex min-h-[calc(100vh-76px)]
@@ -91,24 +107,30 @@ function Home() {
         </p>
 
         {/* Prompt Input */}
-        <div className="mt-9 w-full max-w-[620px]
-          rounded-2xl border border-white/[0.12]
-          bg-[#111a29]/80 p-3 text-left
-          shadow-[0_15px_60px_rgba(0,0,0,0.25)]
-          backdrop-blur-2xl
-          transition-all duration-300
-          focus-within:border-blue-400/40
-          focus-within:shadow-[0_0_35px_rgba(59,130,246,0.10)]">
-
+        <form
+          onSubmit={onSubmitHandler}
+          className="mt-9 w-full max-w-[620px]
+            rounded-2xl border border-white/[0.12]
+            bg-[#111a29]/80 p-3 text-left
+            shadow-[0_15px_60px_rgba(0,0,0,0.25)]
+            backdrop-blur-2xl
+            transition-all duration-300
+            focus-within:border-blue-400/40
+            focus-within:shadow-[0_0_35px_rgba(59,130,246,0.10)]"
+        >
           <textarea
             placeholder="Describe the website you want to create..."
             rows={3}
             value={text}
-            onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setText(e.target.value)}
+            disabled={loading}
+            onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => {
+              setText(e.target.value);
+              if (errorMsg) setErrorMsg(null);
+            }}
             className="min-h-[90px] w-full resize-none
               bg-transparent p-3 text-sm leading-6
               text-white outline-none
-              placeholder:text-gray-500 sm:min-h-[105px]"
+              placeholder:text-gray-500 disabled:opacity-60 sm:min-h-[105px]"
           />
 
           <div className="flex items-center justify-between
@@ -121,32 +143,43 @@ function Home() {
             </span>
 
             <button
-                disabled={Loading}
-              className="ml-auto inline-flex min-h-10
+              type="submit"
+              disabled={loading}
+              className="ml-auto inline-flex min-h-10 cursor-pointer
                 items-center gap-2 rounded-xl
                 bg-blue-500 px-5 py-2.5
-                
-
                 text-sm font-medium text-white
                 shadow-lg shadow-blue-500/20
                 transition-all duration-200
                 hover:-translate-y-0.5
                 hover:bg-blue-400
                 hover:shadow-blue-500/30
-                active:scale-95"
-                onClick={onSubmitHandler}
+                active:scale-95 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {!Loading ? ( <span>Create with AI</span> ) :(<>
-                <span>Creating</span>
-                <Loader2 className="animate-spin size-5 text-white" />
-              </>)}
+              {!loading ? (
+                <span>Create with AI</span>
+              ) : (
+                <>
+                  <span>Creating</span>
+                  <Loader2 className="animate-spin size-5 text-white" />
+                </>
+              )}
             </button>
           </div>
-        </div>
+        </form>
+
+        {errorMsg && (
+          <div
+            role="alert"
+            className="mt-4 flex w-full max-w-[620px] items-center gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-left text-xs text-red-200 sm:text-sm"
+          >
+            <AlertCircle className="size-4 shrink-0 text-red-400" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
 
         {/* Trusted Brands */}
         <div className="mt-16 w-full max-w-4xl">
-
           <p className="mb-7 text-[10px]
             font-semibold uppercase tracking-[0.2em]
             text-gray-500 sm:text-xs">
@@ -170,7 +203,6 @@ function Home() {
             ))}
           </div>
         </div>
-
       </main>
     </div>
   );

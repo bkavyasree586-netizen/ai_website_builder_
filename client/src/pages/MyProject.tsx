@@ -1,37 +1,85 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Loader2, Plus, Trash2 } from 'lucide-react';
+import { AlertCircle, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import Footer from '../components/Footer';
-import { dummyProjects } from '../assets/types.ts';
 import type { Project } from '../types/index.ts';
+import { deleteProjectById, getUserProjects } from '../lib/api';
+import { getApiErrorMessage } from '../lib/axios';
 
 export default function MyProject() {
   const [loading, setLoading] = useState<boolean>(true);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  // Load mock dummy projects on mount
-  useEffect(() => {
-    setProjects(dummyProjects as any);
-    setLoading(false);
+  const fetchProjects = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const data = await getUserProjects();
+      setProjects(data);
+    } catch (err) {
+      const msg = getApiErrorMessage(err, 'Failed to fetch your projects');
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  // Delete project strictly in local React state
-  const deleteProject = (projectId: string) => {
+  useEffect(() => {
+    void fetchProjects();
+  }, [fetchProjects]);
+
+  const deleteProject = async (projectId: string) => {
     const confirmDelete = window.confirm('Are you sure you want to delete this project?');
     if (!confirmDelete) return;
 
-    setProjects((prev) => prev.filter((p) => p.id !== projectId));
-    toast.success('Project removed');
+    setDeletingId(projectId);
+    try {
+      const message = await deleteProjectById(projectId);
+      setProjects((prev) => prev.filter((p) => p.id !== projectId));
+      toast.success(message || 'Project deleted successfully');
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to delete project'));
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   return (
     <div className="min-h-screen bg-[#080b12] text-white flex flex-col justify-between px-4 sm:px-8 py-8">
       <div className="max-w-7xl mx-auto w-full">
         {loading ? (
-          <div className="flex justify-center items-center min-h-[60vh]">
+          <div className="flex flex-col justify-center items-center min-h-[60vh] gap-3">
             <Loader2 className="animate-spin size-8 text-indigo-500" />
+            <p className="text-sm text-gray-400">Loading your projects...</p>
+          </div>
+        ) : error ? (
+          <div className="flex flex-col items-center justify-center min-h-[60vh] text-center space-y-4">
+            <div className="flex max-w-md flex-col items-center gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 p-6">
+              <AlertCircle className="size-8 text-red-400" />
+              <h2 className="text-lg font-semibold text-white">Unable to load projects</h2>
+              <p className="text-sm text-red-200">{error}</p>
+              <div className="mt-2 flex items-center gap-3">
+                <button
+                  onClick={() => void fetchProjects()}
+                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-700 cursor-pointer"
+                >
+                  <RefreshCw size={15} />
+                  Retry
+                </button>
+                <button
+                  onClick={() => navigate('/')}
+                  className="rounded-lg border border-white/15 px-4 py-2 text-sm font-medium text-gray-200 transition hover:bg-white/10 cursor-pointer"
+                >
+                  Go Home
+                </button>
+              </div>
+            </div>
           </div>
         ) : projects.length > 0 ? (
           <div className="space-y-8 py-6 min-h-[70vh]">
@@ -60,16 +108,22 @@ export default function MyProject() {
                     className="group relative bg-[#101722]/80 border border-white/[0.09] rounded-2xl overflow-hidden hover:-translate-y-1 hover:border-indigo-500/50 transition-all duration-300 shadow-xl cursor-pointer"
                   >
                     {/* Delete Button */}
-                    <div
+                    <button
+                      type="button"
+                      disabled={deletingId === project.id}
                       onClick={(e) => {
                         e.stopPropagation();
-                        deleteProject(project.id);
+                        void deleteProject(project.id);
                       }}
-                      className="absolute top-3 right-3 z-10 p-2 bg-black/60 hover:bg-red-600/80 text-gray-300 hover:text-white rounded-lg backdrop-blur-md opacity-0 group-hover:opacity-100 transition-opacity"
+                      className="absolute top-3 right-3 z-10 p-2 bg-black/60 hover:bg-red-600/80 text-gray-300 hover:text-white rounded-lg backdrop-blur-md opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-50"
                       title="Delete Project"
                     >
-                      <Trash2 size={16} />
-                    </div>
+                      {deletingId === project.id ? (
+                        <Loader2 size={16} className="animate-spin" />
+                      ) : (
+                        <Trash2 size={16} />
+                      )}
+                    </button>
 
                     {/* Live Thumbnail Preview */}
                     <div className="relative w-full h-48 bg-[#151c28] overflow-hidden border-b border-white/[0.07]">

@@ -1,166 +1,181 @@
-
 import React, { useEffect, useRef, useState } from 'react';
-import { Bot, Send } from 'lucide-react';
+import { Bot, Send, X, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
-import { type Message, type Project, type Version } from '../types/index.ts';
+import { type Message, type Project } from '../types';
+import { getProject, reviseProject } from '../lib/api';
+import { getApiErrorMessage } from '../lib/axios';
 
 interface SidebarProps {
-  isMenuOpen: boolean;
+  isOpen: boolean;
+  onClose: () => void;
   project: Project | null;
   setProject: React.Dispatch<React.SetStateAction<Project | null>>;
   isGenerating: boolean;
   setIsGenerating: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
+const suggestions = ['Make it dark themed', 'Add a pricing section', 'Make the buttons rounded'];
+
 const Sidebar: React.FC<SidebarProps> = ({
-  isMenuOpen,
+  isOpen,
+  onClose,
   project,
   setProject,
   isGenerating,
   setIsGenerating,
 }) => {
-  const [input, setInput] = useState<string>('');
-  const messageRef = useRef<HTMLDivElement | null>(null);
+  const [input, setInput] = useState('');
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const optimisticIdRef = useRef(0);
 
   useEffect(() => {
-    if (messageRef.current) {
-      messageRef.current.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [project?.conversation?.length, isGenerating]);
+    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [project?.conversation.length, isGenerating]);
 
-  // Handle Mock Revision Submission (No Backend Required)
-  const handleRevision = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!input.trim() || isGenerating || !project) return;
+  const sendRevision = async (text: string) => {
+    const prompt = text.trim();
+    if (!prompt || isGenerating || !project) return;
 
-    const userPrompt = input;
-    setInput('');
-    setIsGenerating(true);
-
-    // 1. Append User Message
-    const userMessage: Message = {
-      id: `msg-${Date.now()}`,
+    optimisticIdRef.current += 1;
+    const optimisticId = `m-${optimisticIdRef.current}`;
+    const userMsg: Message = {
+      id: optimisticId,
       role: 'user',
-      content: userPrompt,
-      projectId: project.id,
+      content: prompt,
       timestamp: new Date().toISOString(),
     };
 
+    setInput('');
+    setIsGenerating(true);
     setProject((prev) =>
-      prev
-        ? {
-            ...prev,
-            conversation: [...(prev.conversation || []), userMessage],
-          }
-        : null
+      prev ? { ...prev, conversation: [...prev.conversation, userMsg] } : prev
     );
 
-    // 2. Simulate AI Processing Delay (2 seconds)
-    setTimeout(() => {
-      const assistantMessage: Message = {
-        id: `msg-${Date.now() + 1}`,
-        role: 'assistant',
-        content: `Updated design based on your request: "${userPrompt}"`,
-        projectId: project.id,
-        timestamp: new Date().toISOString(),
-      };
+    try {
+      const res = await reviseProject(project.id, prompt);
 
-      setProject((prev) => {
-        if (!prev) return null;
-        const code = (prev.current_code ?? '').replace(
-          '</body>',
-          `<p style="text-align:center;color:#a5b4fc">Revision: ${userPrompt.replace(/[<>&]/g, '')}</p></body>`
+      try {
+        const refreshed = await getProject(project.id);
+        setProject(refreshed);
+      } catch (error) {
+        setProject((prev) => {
+          if (!prev) return prev;
+          const reply: Message = {
+            id: `m-${Date.now() + 1}`,
+            role: 'assistant',
+            content: `Applied changes: ${prompt}`,
+            timestamp: new Date().toISOString(),
+          };
+          return {
+            ...prev,
+            current_code: res.project.current_code || prev.current_code,
+            current_version_index:
+              res.project.current_version_index || prev.current_version_index,
+            conversation: [...prev.conversation, reply],
+          };
+        });
+        toast.warning(
+          `Website updated, but the full project could not be refreshed: ${getApiErrorMessage(error)}`
         );
-        const v: Version = {
-          id: `v-${Date.now()}`,
-          code,
-          description: userPrompt,
-          timestamp: new Date().toISOString(),
-        };
-        return {
-          ...prev,
-          current_code: code,
-          current_version_index: v.id,
-          versions: [...prev.versions, v],
-          conversation: [...prev.conversation, assistantMessage],
-        };
-      });
+      }
 
+      toast.success(res.message || 'Website updated');
+    } catch (err) {
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              conversation: prev.conversation.filter((m) => m.id !== optimisticId),
+            }
+          : prev
+      );
+      setInput(prompt);
+      toast.error(getApiErrorMessage(err, 'Failed to revise website'));
+    } finally {
       setIsGenerating(false);
-      toast.success('UI updated!');
-    }, 2000);
+    }
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void sendRevision(input);
+    }
   };
 
   return (
-    <div
-      className={`h-full bg-gray-900 border-r border-gray-800 flex flex-col justify-between transition-all duration-300 ${
-        isMenuOpen ? 'w-full sm:w-96' : 'w-0 sm:w-96 overflow-hidden'
-      }`}
+    <aside
+      className={`shrink-0 overflow-hidden bg-gray-900 transition-all duration-300
+        max-sm:absolute max-sm:inset-y-0 max-sm:left-0 max-sm:z-40
+        ${isOpen ? 'w-full border-r border-gray-800 sm:w-96' : 'w-0'}`}
     >
-      {/* Conversations List */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
-        {project?.conversation?.map((msg) => {
-          const isUser = msg.role === 'user';
-          return (
-            <div
-              key={msg.id}
-              className={`flex gap-2 items-start ${
-                isUser ? 'justify-end' : 'justify-start'
-              }`}
-            >
-              {!isUser && (
-                <div className="p-1.5 rounded-lg bg-indigo-600 text-white shrink-0">
-                  <Bot size={14} />
-                </div>
-              )}
-              <div
-                className={`p-3 rounded-xl max-w-[85%] leading-relaxed ${
-                  isUser
-                    ? 'bg-indigo-600 text-white rounded-br-none'
-                    : 'bg-gray-800 text-gray-200 border border-gray-700 rounded-bl-none'
-                }`}
-              >
-                {msg.content}
-              </div>
-            </div>
-          );
-        })}
-
-        {/* Loading Bounce Indicator */}
-        {isGenerating && (
-          <div className="flex gap-2 items-center text-gray-400 bg-gray-800/50 p-3 rounded-xl border border-gray-800 w-fit">
-            <Bot size={16} className="text-indigo-400" />
-            <div className="flex gap-1 items-center">
-              <span className="size-1.5 bg-indigo-400 rounded-full animate-bounce [animation-delay:0s]" />
-              <span className="size-1.5 bg-indigo-400 rounded-full animate-bounce [animation-delay:0.2s]" />
-              <span className="size-1.5 bg-indigo-400 rounded-full animate-bounce [animation-delay:0.4s]" />
+      {/* Fixed-width inner box so content doesn't squash while the panel animates */}
+      <div className="flex h-full w-full flex-col sm:w-96">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-gray-800 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <div className="rounded-lg bg-indigo-600 p-1.5"><Sparkles size={14} /></div>
+            <div>
+              <p className="text-sm font-semibold">AI Assistant</p>
+              <p className="text-[10px] text-gray-500">Describe a change, I'll apply it</p>
             </div>
           </div>
-        )}
+          <button onClick={onClose} title="Close chat" className="rounded-lg p-1.5 text-gray-400 transition hover:bg-gray-800 hover:text-white">
+            <X size={18} />
+          </button>
+        </div>
 
-        <div ref={messageRef} />
+        {/* Messages */}
+        <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
+          {project?.conversation.map((msg) => {
+            const isUser = msg.role === 'user';
+            return (
+              <div key={msg.id} className={`flex items-start gap-2 ${isUser ? 'justify-end' : 'justify-start'}`}>
+                {!isUser && <div className="shrink-0 rounded-lg bg-indigo-600 p-1.5"><Bot size={14} /></div>}
+                <div className={`max-w-[85%] rounded-2xl p-3 leading-relaxed ${
+                  isUser ? 'rounded-br-sm bg-indigo-600 text-white' : 'rounded-bl-sm border border-gray-700 bg-gray-800 text-gray-200'
+                }`}>
+                  {msg.content}
+                </div>
+              </div>
+            );
+          })}
+
+          {isGenerating && (
+            <div className="flex w-fit items-center gap-2 rounded-xl border border-gray-800 bg-gray-800/50 p-3 text-gray-400">
+              <Bot size={16} className="text-indigo-400" />
+              <span className="size-1.5 animate-bounce rounded-full bg-indigo-400" />
+              <span className="size-1.5 animate-bounce rounded-full bg-indigo-400 [animation-delay:0.2s]" />
+              <span className="size-1.5 animate-bounce rounded-full bg-indigo-400 [animation-delay:0.4s]" />
+            </div>
+          )}
+          <div ref={endRef} />
+        </div>
+
+        {/* Input */}
+        <div className="border-t border-gray-800 bg-gray-950 p-3">
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {suggestions.map((s) => (
+              <button key={s} onClick={() => void sendRevision(s)} disabled={isGenerating}
+                className="rounded-full border border-gray-800 bg-gray-900 px-2.5 py-1 text-[11px] text-gray-400 transition hover:border-indigo-500 hover:text-white disabled:opacity-40">
+                {s}
+              </button>
+            ))}
+          </div>
+          <div className="relative">
+            <textarea
+              rows={3} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKeyDown}
+              disabled={isGenerating} placeholder="Describe a change… (Enter to send, Shift+Enter for new line)"
+              className="w-full resize-none rounded-xl border border-gray-800 bg-gray-900 p-3 pr-12 text-xs text-white placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-50"
+            />
+            <button onClick={() => void sendRevision(input)} disabled={isGenerating || !input.trim()}
+              className="absolute bottom-3 right-3 rounded-lg bg-indigo-600 p-2 text-white transition hover:bg-indigo-700 disabled:opacity-40">
+              <Send size={14} />
+            </button>
+          </div>
+        </div>
       </div>
-
-      {/* Revision Prompt Form */}
-      <form onSubmit={handleRevision} className="p-3 border-t border-gray-800 bg-gray-950 relative">
-        <textarea
-          rows={3}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Type a revision (e.g. Change button color to red)..."
-          disabled={isGenerating}
-          className="w-full p-3 pr-10 rounded-xl bg-gray-900 border border-gray-800 text-white text-xs placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 resize-none disabled:opacity-50"
-        />
-
-        <button
-          type="submit"
-          disabled={isGenerating || !input.trim()}
-          className="absolute right-5 bottom-6 p-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition disabled:opacity-40 cursor-pointer"
-        >
-          <Send size={14} />
-        </button>
-      </form>
-    </div>
+    </aside>
   );
 };
 

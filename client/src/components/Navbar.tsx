@@ -1,11 +1,46 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { Zap, Menu, X, ChevronRight } from "lucide-react";
+import { toast } from "sonner";
+import { getUserProfile, type UserProfile } from "../lib/api";
+import { getApiErrorMessage, getStoredUserId } from "../lib/axios";
 
 export default function Navbar() {
-  const [isSignedIn] = useState(false);
+  const [user, setUser] = useState<UserProfile | null>(null);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
-  const [credicts] = useState<number>(20);
+
+  const loadProfile = useCallback(async () => {
+    if (!getStoredUserId()) {
+      setUser(null);
+      return;
+    }
+
+    try {
+      const profile = await getUserProfile();
+      setUser(profile);
+    } catch (error) {
+      setUser(null);
+      toast.error(getApiErrorMessage(error, "Failed to load your profile"));
+    }
+  }, []);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      void loadProfile();
+    });
+
+    const handleAuthChange = () => {
+      void loadProfile();
+    };
+
+    window.addEventListener("auth-changed", handleAuthChange);
+    window.addEventListener("storage", handleAuthChange);
+
+    return () => {
+      window.removeEventListener("auth-changed", handleAuthChange);
+      window.removeEventListener("storage", handleAuthChange);
+    };
+  }, [loadProfile]);
 
   const navLinks = [
     { name: "Home", link: "/" },
@@ -13,6 +48,16 @@ export default function Navbar() {
     { name: "Community", link: "/community" },
     { name: "Pricing", link: "/pricing" },
   ];
+
+  const initials = user?.name
+    ? user.name
+        .split(/\s+/)
+        .map((part) => part[0])
+        .join("")
+        .slice(0, 2)
+        .toUpperCase()
+    : "U";
+
   return (
     <>
       <header className="relative z-30 border-b border-white/[0.06]">
@@ -21,7 +66,7 @@ export default function Navbar() {
           items-center justify-between px-5 sm:px-8 lg:px-12"
         >
           {/* Logo */}
-          <a href="/" className="flex items-center gap-2.5">
+          <NavLink to="/" className="flex items-center gap-2.5">
             <div
               className="flex h-9 w-9 items-center
               justify-center rounded-xl bg-blue-500/15
@@ -33,7 +78,7 @@ export default function Navbar() {
             <span className="text-xl font-semibold tracking-tight">
               SiteBuilder
             </span>
-          </a>
+          </NavLink>
 
           {/* Desktop Navigation */}
           <div className="hidden items-center gap-9 md:flex">
@@ -52,23 +97,26 @@ export default function Navbar() {
 
           {/* Right Actions */}
           <div className="flex items-center gap-4">
-            {isSignedIn ? (
+            {user ? (
               <>
-                <span className="hidden rounded-full border border-white/[0.09] bg-white/[0.04] px-3 py-1.5 text-xs text-white/40 sm:block">
-                  Credits : {credicts}
+                <span className="hidden rounded-full border border-white/[0.09] bg-white/[0.04] px-3 py-1.5 text-xs text-white/70 sm:block">
+                  Credits : {user.credits}
                 </span>
 
-                <div className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/10 text-sm font-semibold">
-                  GR
+                <div
+                  title={`${user.name} (${user.email})`}
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/10 text-sm font-semibold"
+                >
+                  {initials}
                 </div>
               </>
-             ) : (
-              <a
-                href="/projects"
-                className="ml-auto inline-flex min-h-7 items-center gap-2 rounded-xl bg-blue-500 px-4 py-1.9 text-sm font-medium text-white shadow-lg shadow-blue-500/20 transition-all duration-200 hover:-translate-y-0.5 hover:bg-blue-400 hover:shadow-blue-500/30 active:scale-95"
+            ) : (
+              <NavLink
+                to="/projects"
+                className="ml-auto inline-flex min-h-7 items-center gap-2 rounded-xl bg-blue-500 px-4 py-1.5 text-sm font-medium text-white shadow-lg shadow-blue-500/20 transition-all duration-200 hover:-translate-y-0.5 hover:bg-blue-400 hover:shadow-blue-500/30 active:scale-95"
               >
                 Get Started
-              </a>
+              </NavLink>
             )}
 
             {/* Hamburger */}
@@ -135,8 +183,7 @@ export default function Navbar() {
                 rounded-xl px-4 py-3.5 text-sm font-medium
                 text-gray-300 transition
                 hover:bg-blue-500/10 hover:text-blue-400
-                aria-[current=page]:text-white aria-[current=page]:font-bold
-                "
+                aria-[current=page]:text-white aria-[current=page]:font-bold"
             >
               {item.name}
               <ChevronRight size={17} />
@@ -151,9 +198,6 @@ export default function Navbar() {
           <p className="text-sm font-medium text-white">
             Build something amazing!
           </p>
-          {/* <p className="mt-2 text-xs leading-5 text-gray-400">
-            Turn your ideas into beautiful websites using AI.
-          </p> */}
         </div>
       </aside>
     </>
