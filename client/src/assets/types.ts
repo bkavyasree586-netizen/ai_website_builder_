@@ -32,9 +32,9 @@ export const appPlans = [
     ]
 
 export const dummyUser = {
-    name: "GreatStack",
+    name: "Kavya",
     id: 'xyz',
-    email: 'test@greatstack.dev'
+    email: 'test@Kavya.dev'
 }
 
 export const dummyProjects = [
