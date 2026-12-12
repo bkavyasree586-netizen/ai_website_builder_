@@ -22,7 +22,7 @@ const ProjectPreview: React.FC<ProjectPreviewProps> = ({ project, isGenerating, 
           title="Project Live Preview"
           srcDoc={project.current_code}
           className={`mx-auto h-full border-none bg-white shadow-2xl transition-all duration-300 ${widths[device]}`}
-          sandbox="allow-scripts allow-same-origin"
+          sandbox="allow-scripts"
         />
       ) : isGenerating ? (
         <LoaderSteps />

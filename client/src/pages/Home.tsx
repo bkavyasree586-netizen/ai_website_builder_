@@ -1,13 +1,16 @@
 import { useNavigate } from 'react-router-dom';
 import { Loader2, ArrowRight, WandSparkles, AlertCircle } from 'lucide-react';
 import React, { useState } from "react";
+import { useLocation } from 'react-router-dom';
 import { toast } from 'sonner';
 import { createProject } from '../lib/api';
-import { getApiErrorMessage } from '../lib/axios';
+import { getApiErrorMessage, getStoredToken, isAuthError } from '../lib/axios';
 
 function Home() {
   const navigate = useNavigate();
-  const [text, setText] = useState<string>('');
+  const location = useLocation();
+  const promptFromAuth = (location.state as { prompt?: string } | null)?.prompt ?? '';
+  const [text, setText] = useState<string>(promptFromAuth);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -21,6 +24,11 @@ function Home() {
       return;
     }
 
+    if (!getStoredToken()) {
+      navigate('/auth', { state: { from: '/', prompt, mode: 'sign-in' } });
+      return;
+    }
+
     setLoading(true);
     setErrorMsg(null);
 
@@ -31,6 +39,7 @@ function Home() {
       window.dispatchEvent(new Event('auth-changed'));
       navigate(`/projects/${projectId}`);
     } catch (error) {
+      if (isAuthError(error)) return;
       const msg = getApiErrorMessage(error, 'Failed to create project');
       setErrorMsg(msg);
       toast.error(msg);
@@ -66,7 +75,15 @@ function Home() {
         sm:px-8 sm:pt-20 lg:pt-24">
 
         {/* Announcement Badge */}
-        <a href="/projects"
+        <button
+          type="button"
+          onClick={() =>
+            navigate(getStoredToken() ? '/projects' : '/auth', {
+              state: getStoredToken()
+                ? undefined
+                : { from: '/projects', mode: 'sign-up' },
+            })
+          }
           className="mb-8 inline-flex items-center gap-2
             rounded-full border border-blue-400/20
             bg-blue-500/[0.08] px-3 py-2
@@ -82,7 +99,7 @@ function Home() {
           <span>Try 30 days free trial</span>
 
           <ArrowRight size={14} />
-        </a>
+        </button>
 
         {/* Main Heading */}
         <h1 className="max-w-4xl text-[36px]

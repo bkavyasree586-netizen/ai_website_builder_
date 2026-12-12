@@ -1,6 +1,8 @@
-import {type  Response } from 'express';
+import mongoose from 'mongoose';
+import type { NextFunction, Response } from 'express';
 import axios from 'axios';
 import { type AuthRequest } from '../middleware/authMiddleware.js';
+import { ApiError } from '../middleware/errorMiddleware.js';
 import User from '../models/User.js';
 import Project from '../models/Project.js';
 import Conversation from '../models/Conversation.js';
@@ -9,187 +11,308 @@ import Version from '../models/Version.js';
 // System prompt instructions for OpenRouter AI model
 const SYSTEM_PROMPT = `You are an expert full-stack web developer. Generate complete, valid, single-file HTML code with inline Tailwind CSS (using <script src="https://cdn.tailwindcss.com"></script>). Do NOT wrap in markdown backticks or extra text, return ONLY valid HTML code starting with <!DOCTYPE html>.`;
 
-// 1. CREATE NEW PROJECT WITH AI GENERATION
-export const createProject = async (req: AuthRequest, res: Response) => {
+type AiMessage = {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+};
+
+class AiProviderError extends ApiError {
+  constructor(message: string, statusCode: number, code: string) {
+    super(statusCode, code, message);
+    this.name = 'AiProviderError';
+  }
+}
+
+async function generateWebsiteCode(messages: AiMessage[]): Promise<string> {
+  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (!apiKey || /replace|placeholder|your_/i.test(apiKey)) {
+    throw new AiProviderError(
+      'AI generation is temporarily unavailable. Please try again later.',
+      503,
+      'AI_UNAVAILABLE'
+    );
+  }
+
+  let response;
   try {
-    const { prompt } = req.body;
-    const userId = req.user?.id;
-
-    if (!prompt) return res.status(400).json({ message: 'Prompt is required' });
-
-    // Find user in MongoDB and verify credit balance
-    const user = await User.findById(userId);
-    if (!user || user.credits < 5) {
-      return res.status(400).json({ message: 'Insufficient credits (5 credits required)' });
-    }
-
-    // Deduct 5 credits from user in MongoDB
-    user.credits -= 5;
-    user.totalCreations += 1;
-    await user.save();
-
-    // Create initial Project document in MongoDB
-    const newProject = await Project.create({
-      name: prompt.slice(0, 30) + '...',
-      initialPrompt: prompt,
-      userId: user._id,
-      currentCode: '',
-    });
-
-    // Save initial user prompt conversation in MongoDB
-    await Conversation.create({
-      projectId: newProject._id,
-      role: 'user',
-      content: prompt,
-    });
-
-    // Call OpenRouter API to generate website HTML code
-    const openRouterRes = await axios.post(
+    response = await axios.post<{
+      choices?: Array<{ message?: { content?: string } }>;
+    }>(
       'https://openrouter.ai/api/v1/chat/completions',
       {
         model: 'deepseek/deepseek-r1-distill-llama-70b',
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: prompt },
-        ],
+        messages,
       },
       {
         headers: {
-          Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
+          Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
         },
+        timeout: 90_000,
       }
     );
+  } catch (error) {
+    const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+    const code = axios.isAxiosError(error) ? error.code : undefined;
+    console.error('AI provider request failed:', { status, code });
+    if (code === 'ECONNABORTED') {
+      throw new AiProviderError('AI generation timed out. Please try again.', 504, 'AI_TIMEOUT');
+    }
+    if (status === 401 || status === 403) {
+      throw new AiProviderError(
+        'AI generation is temporarily unavailable. Please try again later.',
+        503,
+        'AI_UNAVAILABLE'
+      );
+    }
+    if (status === 429) {
+      throw new AiProviderError('The AI service is busy. Please try again shortly.', 503, 'AI_BUSY');
+    }
+    throw new AiProviderError(
+      'The AI could not create a site just now. Please try again.',
+      502,
+      'AI_GENERATION_FAILED'
+    );
+  }
 
-    const choice = openRouterRes.data.choices?.[0];
-    if (!choice?.message?.content || typeof choice.message.content !== 'string') {
-      throw new Error('OpenRouter returned an invalid response');
+  const content = response.data.choices?.[0]?.message?.content;
+  if (typeof content !== 'string' || !content.trim()) {
+    throw new AiProviderError(
+      'The AI could not create a site just now. Please try again.',
+      502,
+      'AI_GENERATION_FAILED'
+    );
+  }
+
+  const trimmedContent = content.trim();
+  const fencedContent = trimmedContent.match(/^```(?:html)?\s*([\s\S]*?)\s*```$/i)?.[1];
+  return (fencedContent ?? trimmedContent).trim();
+}
+
+function findOwnedProject(projectId: string, userId: string) {
+  if (!mongoose.isValidObjectId(projectId)) {
+    return Promise.resolve(null);
+  }
+  return Project.findOne({ _id: projectId, userId });
+}
+
+export const createProject = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  const userId = req.user?.id;
+  let chargeApplied = false;
+  let createdProjectId: mongoose.Types.ObjectId | undefined;
+
+  try {
+    const prompt = typeof req.body.prompt === 'string' ? req.body.prompt.trim() : '';
+    if (!prompt) return res.status(400).json({ message: 'Prompt is required' });
+    if (prompt.length > 6000) {
+      return res.status(400).json({ message: 'Prompt must be 6000 characters or fewer.' });
+    }
+    if (!userId) return res.status(401).json({ message: 'Authentication required.' });
+
+    const user = await User.findById(userId).select('credits');
+    if (!user) return res.status(401).json({ message: 'User account not found. Please sign in again.' });
+    if (user.credits < 5) {
+      return res.status(400).json({ message: 'Insufficient credits (5 credits required)' });
     }
 
-    let generatedCode = choice.message.content;
-    // Clean code formatting if wrapper backticks exist
-    generatedCode = generatedCode.replace(/```html/g, '').replace(/```/g, '').trim();
+    const generatedCode = await generateWebsiteCode([
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: prompt },
+    ]);
 
-    // Save AI response conversation log in MongoDB
-    await Conversation.create({
-      projectId: newProject._id,
-      role: 'assistant',
-      content: 'I have generated your initial website design.',
+    const chargedUser = await User.findOneAndUpdate(
+      { _id: userId, credits: { $gte: 5 } },
+      { $inc: { credits: -5, totalCreations: 1 } },
+      { new: true }
+    );
+    if (!chargedUser) {
+      return res.status(400).json({ message: 'Insufficient credits (5 credits required)' });
+    }
+    chargeApplied = true;
+
+    const newProject = await Project.create({
+      name: prompt.length > 30 ? `${prompt.slice(0, 30)}...` : prompt,
+      initialPrompt: prompt,
+      userId: chargedUser._id,
+      currentCode: generatedCode,
     });
+    createdProjectId = newProject._id;
 
-    // Save Version snapshot in MongoDB
+    await Conversation.create([
+      { projectId: newProject._id, role: 'user', content: prompt },
+      {
+        projectId: newProject._id,
+        role: 'assistant',
+        content: 'I created the website from your prompt.',
+      },
+    ]);
+
     const initialVersion = await Version.create({
       projectId: newProject._id,
       code: generatedCode,
       description: 'Initial AI Generation',
     });
-
-    // Update project with generated code and active version index
-    newProject.currentCode = generatedCode;
     newProject.currentVersionIndex = initialVersion._id.toString();
     await newProject.save();
 
-    res.status(201).json({
+    return res.status(201).json({
       message: 'Project created successfully',
       projectId: newProject._id,
       project: newProject,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error creating project:', error);
-    res.status(500).json({ message: error.message || 'Server error creating project' });
+    try {
+      if (createdProjectId) {
+        await Promise.all([
+          Conversation.deleteMany({ projectId: createdProjectId }),
+          Version.deleteMany({ projectId: createdProjectId }),
+          Project.findByIdAndDelete(createdProjectId),
+        ]);
+      }
+    } catch (cleanupError) {
+      console.error('Failed to clean up incomplete project creation:', cleanupError);
+    }
+    if (chargeApplied && userId) {
+      try {
+        await User.findByIdAndUpdate(userId, {
+          $inc: { credits: 5, totalCreations: -1 },
+        });
+      } catch (refundError) {
+        console.error('Failed to refund credits after project creation error:', refundError);
+      }
+    }
+    return next(error);
   }
 };
 
-// 2. REVISE PROJECT WITH AI CHAT PROMPT
-export const reviseProject = async (req: AuthRequest, res: Response) => {
-  try {
-    const { projectId } = req.params;
-    const { message } = req.body;
+export const reviseProject = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  const userId = req.user?.id;
+  let chargeApplied = false;
+  let userMessageId: mongoose.Types.ObjectId | undefined;
+  let assistantMessageId: mongoose.Types.ObjectId | undefined;
+  let versionId: mongoose.Types.ObjectId | undefined;
+  let project: Awaited<ReturnType<typeof findOwnedProject>> = null;
+  let previousCode = '';
+  let previousVersionIndex = '';
+  let projectUpdated = false;
 
-    const project = await Project.findById(projectId);
+  try {
+    const projectId = req.params.projectId;
+    if (typeof projectId !== 'string') {
+      return res.status(400).json({ message: 'Invalid project ID.' });
+    }
+    const message = typeof req.body.message === 'string' ? req.body.message.trim() : '';
+    if (!message) return res.status(400).json({ message: 'A revision message is required.' });
+    if (message.length > 6000) {
+      return res.status(400).json({ message: 'Revision must be 6000 characters or fewer.' });
+    }
+    if (!userId) return res.status(401).json({ message: 'Authentication required.' });
+
+    project = await findOwnedProject(projectId, userId);
     if (!project) return res.status(404).json({ message: 'Project not found' });
 
-    // Save user revision prompt in MongoDB
-    await Conversation.create({
+    const user = await User.findById(userId).select('credits');
+    if (!user) return res.status(401).json({ message: 'User account not found. Please sign in again.' });
+    if (user.credits < 5) {
+      return res.status(400).json({ message: 'Insufficient credits (5 credits required)' });
+    }
+
+    const conversations = await Conversation.find({ projectId: project._id }).sort({ timestamp: 1 });
+    const messages: AiMessage[] = [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: `Current Code:\n${project.currentCode}` },
+      ...conversations.map((c) => ({ role: c.role, content: c.content })),
+      { role: 'user', content: message },
+    ];
+    const updatedCode = await generateWebsiteCode(messages);
+
+    const chargedUser = await User.findOneAndUpdate(
+      { _id: userId, credits: { $gte: 5 } },
+      { $inc: { credits: -5 } },
+      { new: true }
+    );
+    if (!chargedUser) {
+      return res.status(400).json({ message: 'Insufficient credits (5 credits required)' });
+    }
+    chargeApplied = true;
+
+    const userMessage = await Conversation.create({
       projectId: project._id,
       role: 'user',
       content: message,
     });
+    userMessageId = userMessage._id;
 
-    // Fetch conversation history from MongoDB for context
-    const conversations = await Conversation.find({ projectId: project._id }).sort({ timestamp: 1 });
-
-    const messagesPayload = [
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: `Current Code:\n${project.currentCode}` },
-      ...conversations.map((c) => ({ role: c.role, content: c.content })),
-    ];
-
-    // Call OpenRouter API for code revision
-    const openRouterRes = await axios.post(
-      'https://openrouter.ai/api/v1/chat/completions',
-      {
-        model: 'deepseek/deepseek-r1-distill-llama-70b',
-        messages: messagesPayload,
-      },
-      {
-        headers: {
-          Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
-
-    const choice = openRouterRes.data.choices?.[0];
-    if (!choice?.message?.content || typeof choice.message.content !== 'string') {
-      throw new Error('OpenRouter returned an invalid response');
-    }
-
-    let updatedCode = choice.message.content;
-    updatedCode = updatedCode.replace(/```html/g, '').replace(/```/g, '').trim();
-
-    // Save Assistant conversation response in MongoDB
-    await Conversation.create({
+    const assistantMessage = await Conversation.create({
       projectId: project._id,
       role: 'assistant',
-      content: `Applied changes: ${message}`,
+      content: `Updated the website based on your request: ${message}`,
     });
+    assistantMessageId = assistantMessage._id;
 
-    // Save new Version snapshot in MongoDB
     const newVersion = await Version.create({
       projectId: project._id,
       code: updatedCode,
       description: `Revision: ${message}`,
     });
+    versionId = newVersion._id;
 
-    // Update Project document in MongoDB
+    previousCode = project.currentCode;
+    previousVersionIndex = project.currentVersionIndex ?? '';
     project.currentCode = updatedCode;
     project.currentVersionIndex = newVersion._id.toString();
     await project.save();
+    projectUpdated = true;
 
-    res.json({ message: 'Project revised successfully', project });
-  } catch (error: any) {
-    res.status(500).json({ message: error.message || 'Failed to revise project' });
+    return res.json({ message: 'Project revised successfully', project });
+  } catch (error: unknown) {
+    console.error('Error revising project:', error);
+    try {
+      if (projectUpdated && project) {
+        project.currentCode = previousCode;
+        project.currentVersionIndex = previousVersionIndex;
+        await project.save();
+      }
+    } catch (rollbackError) {
+      console.error('Failed to restore project after revision error:', rollbackError);
+    }
+    try {
+      await Promise.all([
+        userMessageId ? Conversation.findByIdAndDelete(userMessageId) : Promise.resolve(),
+        assistantMessageId ? Conversation.findByIdAndDelete(assistantMessageId) : Promise.resolve(),
+        versionId ? Version.findByIdAndDelete(versionId) : Promise.resolve(),
+      ]);
+    } catch (cleanupError) {
+      console.error('Failed to clean up incomplete project revision:', cleanupError);
+    }
+    if (chargeApplied && userId) {
+      try {
+        await User.findByIdAndUpdate(userId, { $inc: { credits: 5 } });
+      } catch (refundError) {
+        console.error('Failed to refund credits after revision error:', refundError);
+      }
+    }
+    return next(error);
   }
 };
 
 // 3. GET SINGLE PROJECT DETAILS (WITH CONVERSATIONS & VERSIONS)
-export const getProject = async (req: AuthRequest, res: Response) => {
+export const getProject = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-   const { projectId } = req.params;
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ message: 'Authentication required.' });
+    const projectId = req.params.projectId;
+    if (typeof projectId !== 'string') {
+      return res.status(400).json({ message: 'Invalid project ID.' });
+    }
+    const project = await findOwnedProject(projectId, userId);
+    if (!project) return res.status(404).json({ message: 'Project not found' });
 
-if (typeof projectId !== 'string') {
-  return res.status(400).json({ message: 'Invalid projectId' });
-}
+    const conversations = await Conversation.find({ projectId: project._id }).sort({ timestamp: 1 });
+    const versions = await Version.find({ projectId: project._id }).sort({ timestamp: 1 });
 
-const project = await Project.findById(projectId);
-if (!project) return res.status(404).json({ message: 'Project not found' });
-
-// Fetch associated conversations and version history from MongoDB
-const conversations = await Conversation.find({ projectId }).sort({ timestamp: 1 });
-const versions = await Version.find({ projectId }).sort({ timestamp: 1 });
-
-    res.json({
+    return res.json({
       project: {
         ...project.toObject(),
         id: project._id,
@@ -197,21 +320,27 @@ const versions = await Version.find({ projectId }).sort({ timestamp: 1 });
         versions: versions.map((v) => ({ ...v.toObject(), id: v._id })),
       },
     });
-  } catch (error: any) {
-    res.status(500).json({ message: error.message || 'Failed to fetch project' });
+  } catch (error) {
+    return next(error);
   }
 };
 
-// 4. SAVE MANUAL CODE EDITS
-export const saveProjectCode = async (req: AuthRequest, res: Response) => {
+export const saveProjectCode = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const { projectId } = req.params;
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ message: 'Authentication required.' });
+    const projectId = req.params.projectId;
+    if (typeof projectId !== 'string') {
+      return res.status(400).json({ message: 'Invalid project ID.' });
+    }
     const { code } = req.body;
+    if (typeof code !== 'string') {
+      return res.status(400).json({ message: 'Project code must be a string.' });
+    }
 
-    const project = await Project.findById(projectId);
+    const project = await findOwnedProject(projectId, userId);
     if (!project) return res.status(404).json({ message: 'Project not found' });
 
-    // Create new Version snapshot in MongoDB for saved edit
     const newVersion = await Version.create({
       projectId: project._id,
       code,
@@ -222,98 +351,133 @@ export const saveProjectCode = async (req: AuthRequest, res: Response) => {
     project.currentVersionIndex = newVersion._id.toString();
     await project.save();
 
-    res.json({ message: 'Project code saved successfully' });
-  } catch (error: any) {
-    res.status(500).json({ message: error.message || 'Failed to save code' });
+    return res.json({
+      message: 'Project code saved successfully',
+      version: {
+        id: newVersion._id,
+        code: newVersion.code,
+        description: newVersion.description,
+        timestamp: newVersion.timestamp,
+        projectId: newVersion.projectId,
+      },
+    });
+  } catch (error) {
+    return next(error);
   }
 };
 
-// 5. ROLLBACK TO HISTORICAL VERSION
-export const rollbackVersion = async (req: AuthRequest, res: Response) => {
+export const rollbackVersion = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const { projectId, versionId } = req.params;
-
-    const version = await Version.findById(versionId);
-    if (!version) return res.status(404).json({ message: 'Version not found' });
-
-    const project = await Project.findById(projectId);
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ message: 'Authentication required.' });
+    const projectId = req.params.projectId;
+    const versionId = req.params.versionId;
+    if (typeof projectId !== 'string' || typeof versionId !== 'string') {
+      return res.status(400).json({ message: 'Invalid project or version ID.' });
+    }
+    if (!mongoose.isValidObjectId(versionId)) {
+      return res.status(404).json({ message: 'Version not found' });
+    }
+    const project = await findOwnedProject(projectId, userId);
     if (!project) return res.status(404).json({ message: 'Project not found' });
 
-    // Update project currentCode to selected version code
+    const version = await Version.findOne({
+      _id: versionId,
+      projectId: project._id,
+    });
+    if (!version) return res.status(404).json({ message: 'Version not found' });
+
     project.currentCode = version.code;
     project.currentVersionIndex = version._id.toString();
     await project.save();
 
-    res.json({ message: 'Version rolled back successfully', project });
-  } catch (error: any) {
-    res.status(500).json({ message: error.message || 'Failed to rollback version' });
+    return res.json({ message: 'Version rolled back successfully', project });
+  } catch (error) {
+    return next(error);
   }
 };
 
-// 6. TOGGLE COMMUNITY PUBLISH STATUS
-export const togglePublish = async (req: AuthRequest, res: Response) => {
+export const togglePublish = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const { projectId } = req.params;
-
-    const project = await Project.findById(projectId);
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ message: 'Authentication required.' });
+    const projectId = req.params.projectId;
+    if (typeof projectId !== 'string') {
+      return res.status(400).json({ message: 'Invalid project ID.' });
+    }
+    const project = await findOwnedProject(projectId, userId);
     if (!project) return res.status(404).json({ message: 'Project not found' });
 
     project.isPublished = !project.isPublished;
     await project.save();
 
-    res.json({
+    return res.json({
       message: project.isPublished ? 'Project published' : 'Project unpublished',
       isPublished: project.isPublished,
     });
-  } catch (error: any) {
-    res.status(500).json({ message: error.message || 'Failed to update status' });
+  } catch (error) {
+    return next(error);
   }
 };
 
 // 7. GET ALL PUBLISHED PROJECTS FOR COMMUNITY GALLERY
-export const getPublishedProjects = async (_req: AuthRequest, res: Response) => {
+export const getPublishedProjects = async (
+  _req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
   try {
     const projects = await Project.find({ isPublished: true }).sort({ updatedAt: -1 });
     res.json({
       projects: projects.map((p) => ({ ...p.toObject(), id: p._id })),
     });
-  } catch (error: any) {
-    res.status(500).json({ message: error.message || 'Failed to fetch community projects' });
+  } catch (error) {
+    return next(error);
   }
 };
 
 // 8. GET SINGLE PUBLISHED PROJECT CODE FOR PUBLIC VIEW
-export const getPublishedProjectById = async (req: AuthRequest, res: Response) => {
+export const getPublishedProjectById = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
   try {
     const { projectId } = req.params;
+    if (!mongoose.isValidObjectId(projectId)) {
+      return res.status(404).json({ message: 'Public project not found' });
+    }
     const project = await Project.findById(projectId);
 
     if (!project || !project.isPublished) {
       return res.status(404).json({ message: 'Public project not found' });
     }
 
-    res.json({ code: project.currentCode });
-  } catch (error: any) {
-    res.status(500).json({ message: error.message || 'Failed to load public project' });
+    return res.json({ code: project.currentCode });
+  } catch (error) {
+    return next(error);
   }
 };
 
-// 9. DELETE PROJECT
-export const deleteProject = async (req: AuthRequest, res: Response) => {
+export const deleteProject = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-   const { projectId } = req.params;
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ message: 'Authentication required.' });
+    const projectId = req.params.projectId;
+    if (typeof projectId !== 'string') {
+      return res.status(400).json({ message: 'Invalid project ID.' });
+    }
+    const project = await findOwnedProject(projectId, userId);
+    if (!project) return res.status(404).json({ message: 'Project not found' });
 
-if (typeof projectId !== 'string') {
-  return res.status(400).json({ message: 'Invalid projectId' });
-}
+    await Promise.all([
+      Conversation.deleteMany({ projectId: project._id }),
+      Version.deleteMany({ projectId: project._id }),
+      Project.deleteOne({ _id: project._id, userId }),
+    ]);
 
-// Delete project, conversations, and versions from MongoDB
-await Project.findByIdAndDelete(projectId);
-await Conversation.deleteMany({ projectId });
-await Version.deleteMany({ projectId });
-
-res.json({ message: 'Project deleted successfully' });
-} catch (error: any) {
-    res.status(500).json({ message: error.message || 'Failed to delete project' });
+    return res.json({ message: 'Project deleted successfully' });
+  } catch (error) {
+    return next(error);
   }
 };

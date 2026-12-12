@@ -6,6 +6,9 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  Code2,
+  Save,
+  X,
   Smartphone,
   Tablet,
   Laptop,
@@ -21,6 +24,7 @@ import { type Project, type Version } from '../types';
 import {
   getProject,
   rollbackProjectVersion,
+  saveProjectCode,
   togglePublishProject,
 } from '../lib/api';
 import { getApiErrorMessage } from '../lib/axios';
@@ -35,6 +39,9 @@ const Projects: React.FC = () => {
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
   const [isRestoring, setIsRestoring] = useState<boolean>(false);
+  const [isCodeEditorOpen, setIsCodeEditorOpen] = useState(false);
+  const [draftCode, setDraftCode] = useState('');
+  const [isSavingCode, setIsSavingCode] = useState(false);
   const [device, setDevice] = useState<'phone' | 'tablet' | 'desktop'>('desktop');
   const [isChatOpen, setIsChatOpen] = useState<boolean>(() => window.innerWidth >= 640);
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -62,7 +69,13 @@ const Projects: React.FC = () => {
   }, [projectId]);
 
   useEffect(() => {
-    void fetchProject();
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void fetchProject();
+    });
+    return () => {
+      active = false;
+    };
   }, [fetchProject]);
 
   // Download Clean Source Code HTML
@@ -83,6 +96,37 @@ const Projects: React.FC = () => {
     document.body.removeChild(element);
     URL.revokeObjectURL(url);
     toast.success('Downloaded index.html');
+  };
+
+  const openCodeEditor = () => {
+    setDraftCode(project?.current_code ?? '');
+    setIsCodeEditorOpen(true);
+  };
+
+  const saveCode = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!project || isSavingCode) return;
+
+    setIsSavingCode(true);
+    try {
+      const result = await saveProjectCode(project.id, draftCode);
+      setProject((previous) =>
+        previous
+          ? {
+              ...previous,
+              current_code: draftCode,
+              current_version_index: result.version.id,
+              versions: [...previous.versions, result.version],
+            }
+          : previous
+      );
+      setIsCodeEditorOpen(false);
+      toast.success(result.message);
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, 'Could not save your website code.'));
+    } finally {
+      setIsSavingCode(false);
+    }
   };
 
   // Toggle Community Publish State
@@ -238,6 +282,14 @@ const Projects: React.FC = () => {
         {/* Right Section: Action Controls */}
         <div className="flex items-center gap-2">
           <button
+            type="button"
+            onClick={openCodeEditor}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-800 bg-gray-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-gray-800"
+          >
+            <Code2 size={14} />
+            <span className="hidden md:inline">Edit code</span>
+          </button>
+          <button
             onClick={downloadCode}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-900 hover:bg-gray-800 border border-gray-800 rounded-lg text-xs font-medium text-white transition cursor-pointer"
           >
@@ -291,6 +343,68 @@ const Projects: React.FC = () => {
           onRestore={(v) => void restoreVersion(v)}
         />
       </div>
+
+      {isCodeEditorOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !isSavingCode) {
+              setIsCodeEditorOpen(false);
+            }
+          }}
+        >
+          <form
+            onSubmit={(event) => void saveCode(event)}
+            className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#101722] shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="code-editor-title"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+              <div>
+                <h2 id="code-editor-title" className="font-semibold">Edit website HTML</h2>
+                <p className="mt-1 text-xs text-gray-400">Saving creates a new version snapshot.</p>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingCode}
+                onClick={() => setIsCodeEditorOpen(false)}
+                aria-label="Close code editor"
+                className="rounded-lg p-2 text-gray-400 transition hover:bg-white/10 hover:text-white"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <textarea
+              autoFocus
+              spellCheck={false}
+              aria-label="Website HTML source"
+              value={draftCode}
+              onChange={(event) => setDraftCode(event.target.value)}
+              className="min-h-[50vh] flex-1 resize-y bg-[#080b12] p-5 font-mono text-xs leading-6 text-gray-200 outline-none focus:ring-1 focus:ring-inset focus:ring-blue-500/40"
+            />
+            <div className="flex justify-end gap-3 border-t border-white/10 px-5 py-4">
+              <button
+                type="button"
+                disabled={isSavingCode}
+                onClick={() => setIsCodeEditorOpen(false)}
+                className="rounded-lg border border-white/10 px-4 py-2 text-sm text-gray-300 hover:bg-white/5"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingCode}
+                className="inline-flex items-center gap-2 rounded-lg bg-blue-500 px-4 py-2 text-sm font-medium text-white hover:bg-blue-400 disabled:opacity-60"
+              >
+                {isSavingCode ? <Loader2 className="size-4 animate-spin" /> : <Save size={15} />}
+                Save version
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

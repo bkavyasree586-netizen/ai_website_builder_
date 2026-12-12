@@ -125,8 +125,6 @@ export async function getUserProjects(): Promise<Project[]> {
 
 export async function createCheckoutSession(payload: {
   planId: string;
-  credits: number;
-  amount: number;
 }): Promise<string> {
   const { data } = await api.post<{ url: string }>('/api/user/checkout', payload);
   if (!data.url) {
@@ -172,18 +170,22 @@ export async function reviseProject(
   };
 }
 
-export async function saveProjectCode(projectId: string, code: string): Promise<string> {
-  const { data } = await api.put<{ message: string }>(`/api/project/save/${projectId}`, {
-    code,
-  });
-  return data.message;
+export async function saveProjectCode(
+  projectId: string,
+  code: string
+): Promise<{ message: string; version: Version }> {
+  const { data } = await api.put<{ message: string; version: RawVersion }>(
+    `/api/project/save/${projectId}`,
+    { code }
+  );
+  return { message: data.message, version: normalizeVersion(data.version) };
 }
 
 export async function rollbackProjectVersion(
   projectId: string,
   versionId: string
 ): Promise<{ message: string; project: Project }> {
-  const { data } = await api.get<{ message: string; project: RawProject }>(
+  const { data } = await api.post<{ message: string; project: RawProject }>(
     `/api/project/rollback/${projectId}/${versionId}`
   );
   return {
@@ -195,10 +197,25 @@ export async function rollbackProjectVersion(
 export async function togglePublishProject(
   projectId: string
 ): Promise<{ message: string; isPublished: boolean }> {
-  const { data } = await api.get<{ message: string; isPublished: boolean }>(
+  const { data } = await api.patch<{ message: string; isPublished: boolean }>(
     `/api/project/publish-toggle/${projectId}`
   );
   return data;
+}
+
+export async function changePassword(payload: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<string> {
+  const { data } = await api.patch<{ message: string }>('/api/user/password', payload);
+  return data.message;
+}
+
+export async function deleteUserAccount(password: string): Promise<string> {
+  const { data } = await api.delete<{ message: string }>('/api/user/account', {
+    data: { password },
+  });
+  return data.message;
 }
 
 export async function deleteProjectById(projectId: string): Promise<string> {

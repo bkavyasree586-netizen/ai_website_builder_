@@ -4,7 +4,7 @@ import mongoose, { Schema, Document } from 'mongoose';
 export interface IUser extends Document {
   name: string;
   email: string;
-  password?: string;
+  password: string;
   credits: number;
   totalCreations: number;
   createdAt: Date;
@@ -15,8 +15,8 @@ export interface IUser extends Document {
 const UserSchema: Schema = new Schema(
   {
     name: { type: String, required: true },
-    email: { type: String, required: true, unique: true },
-    password: { type: String },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    password: { type: String, required: true, select: false },
     credits: { type: Number, default: 20 }, // New users start with 20 free generation credits
     totalCreations: { type: Number, default: 0 }, // Tracks number of sites created by user
   },

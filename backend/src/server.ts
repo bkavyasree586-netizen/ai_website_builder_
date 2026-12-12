@@ -2,23 +2,31 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { connectDB } from './config/db.js';
+import { validateEnvironment } from './config/environment.js';
+import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 import projectRoutes from './routes/projectRoutes.js';
 import userRoutes from './routes/userRoutes.js';
+import authRoutes from './routes/authRoutes.js';
 import { stripeWebhook } from './controllers/stripeController.js';
 
 // Load environment variables from .env file
 dotenv.config();
 
 const app = express();
-const PORT = process.env.PORT || 3000;
-
-// Connect to MongoDB Database
-connectDB();
 
 // Enable Cross-Origin Resource Sharing (CORS) for React frontend
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: (origin, callback) => {
+      const configuredOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
+        .split(',')
+        .map((value) => value.trim().replace(/\/+$/, ''));
+      if (!origin || configuredOrigins.includes(origin.replace(/\/+$/, ''))) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error('Origin is not allowed by CORS'));
+    },
     credentials: true,
   })
 );
@@ -37,13 +45,28 @@ app.use(express.urlencoded({ extended: true }));
 // Register API Routes
 app.use('/api/project', projectRoutes);
 app.use('/api/user', userRoutes);
+app.use('/api/auth', authRoutes);
 
 // Root health check endpoint
 app.get('/', (_req, res) => {
   res.send('MERN AI Website Builder Backend API is running...');
 });
 
-// Start Express Server
-app.listen(PORT, () => {
-  console.log(`🚀 Server running on http://localhost:${PORT}`);
+app.use(notFoundHandler);
+app.use(errorHandler);
+
+async function startServer() {
+  const environment = validateEnvironment();
+  await connectDB();
+  app.listen(environment.port, () => {
+    console.log(`Server running on http://localhost:${environment.port}`);
+  });
+}
+
+void startServer().catch((error: unknown) => {
+  console.error(
+    'Server startup failed:',
+    error instanceof Error ? error.message : 'Unknown startup error'
+  );
+  process.exitCode = 1;
 });

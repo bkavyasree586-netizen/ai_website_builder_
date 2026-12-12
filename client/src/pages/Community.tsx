@@ -95,7 +95,7 @@ export default function Community() {
                                             {project.current_code ? (
                                                 <iframe
                                                     srcDoc={project.current_code}
-                                                    sandbox="allow-scripts allow-same-origin"
+                                                    sandbox="allow-scripts"
                                                     title={`${project.name} preview`}
                                                     className="pointer-events-none h-full w-full border-0 bg-white"
                                                     style={{

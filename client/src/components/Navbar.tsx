@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
-import { NavLink } from "react-router-dom";
-import { Zap, Menu, X, ChevronRight } from "lucide-react";
+import { NavLink, useNavigate } from "react-router-dom";
+import { Zap, Menu, X, ChevronRight, LogOut } from "lucide-react";
 import { toast } from "sonner";
 import { getUserProfile, type UserProfile } from "../lib/api";
-import { getApiErrorMessage, getStoredUserId } from "../lib/axios";
+import {
+  clearAuthSession,
+  getApiErrorMessage,
+  getStoredToken,
+  isAuthError,
+} from "../lib/axios";
 
 export default function Navbar() {
+  const navigate = useNavigate();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
 
   const loadProfile = useCallback(async () => {
-    if (!getStoredUserId()) {
+    if (!getStoredToken()) {
       setUser(null);
       return;
     }
@@ -20,9 +26,19 @@ export default function Navbar() {
       setUser(profile);
     } catch (error) {
       setUser(null);
-      toast.error(getApiErrorMessage(error, "Failed to load your profile"));
+      if (!isAuthError(error)) {
+        toast.error(getApiErrorMessage(error, "Failed to load your profile"));
+      }
     }
   }, []);
+
+  const signOut = () => {
+    clearAuthSession();
+    setUser(null);
+    window.dispatchEvent(new Event("auth-changed"));
+    toast.success("You have been signed out.");
+    navigate("/");
+  };
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -47,6 +63,7 @@ export default function Navbar() {
     { name: "Projects", link: "/projects" },
     { name: "Community", link: "/community" },
     { name: "Pricing", link: "/pricing" },
+    ...(user ? [{ name: "Settings", link: "/settings" }] : []),
   ];
 
   const initials = user?.name
@@ -109,14 +126,25 @@ export default function Navbar() {
                 >
                   {initials}
                 </div>
+                <button
+                  type="button"
+                  onClick={signOut}
+                  className="hidden items-center gap-1.5 rounded-lg border border-white/10 px-3 py-2 text-xs text-gray-300 transition hover:bg-white/10 hover:text-white sm:inline-flex"
+                >
+                  <LogOut size={14} />
+                  Sign out
+                </button>
               </>
             ) : (
-              <NavLink
-                to="/projects"
+              <button
+                type="button"
+                onClick={() =>
+                  navigate("/auth", { state: { from: "/projects", mode: "sign-up" } })
+                }
                 className="ml-auto inline-flex min-h-7 items-center gap-2 rounded-xl bg-blue-500 px-4 py-1.5 text-sm font-medium text-white shadow-lg shadow-blue-500/20 transition-all duration-200 hover:-translate-y-0.5 hover:bg-blue-400 hover:shadow-blue-500/30 active:scale-95"
               >
                 Get Started
-              </NavLink>
+              </button>
             )}
 
             {/* Hamburger */}
@@ -195,6 +223,29 @@ export default function Navbar() {
           className="mt-auto rounded-xl border
           border-blue-400/10 bg-blue-500/10 p-4"
         >
+          {user ? (
+            <button
+              type="button"
+              onClick={signOut}
+              className="mb-4 inline-flex items-center gap-2 text-sm text-gray-300 hover:text-white"
+            >
+              <LogOut size={15} />
+              Sign out
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                navigate("/auth", {
+                  state: { from: "/projects", mode: "sign-up" },
+                });
+              }}
+              className="mb-4 w-full rounded-lg bg-blue-500 px-3 py-2 text-sm font-medium text-white hover:bg-blue-400"
+            >
+              Get Started
+            </button>
+          )}
           <p className="text-sm font-medium text-white">
             Build something amazing!
           </p>

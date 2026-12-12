@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { appPlans } from '../assets/types';
 import Footer from '../components/Footer';
 import { createCheckoutSession } from '../lib/api';
-import { getApiErrorMessage } from '../lib/axios';
+import { getApiErrorMessage, getStoredToken, isAuthError } from '../lib/axios';
 
 interface Plan {
   id: string;
@@ -17,6 +17,7 @@ interface Plan {
 }
 
 const Pricing: React.FC = () => {
+  const navigate = useNavigate();
   const [plans] = useState<Plan[]>(appPlans);
   const [purchasingPlanId, setPurchasingPlanId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -38,18 +39,23 @@ const Pricing: React.FC = () => {
     const selectedPlan = plans.find((p) => p.id === planId);
     if (!selectedPlan || purchasingPlanId) return;
 
-    const amount = Number(selectedPlan.price.replace(/[^0-9.]/g, ''));
+    if (!getStoredToken()) {
+      navigate('/auth', {
+        state: { from: '/pricing', checkoutPlan: selectedPlan.id, mode: 'sign-in' },
+      });
+      return;
+    }
+
     setPurchasingPlanId(planId);
     setErrorMsg(null);
 
     try {
       const checkoutUrl = await createCheckoutSession({
         planId: selectedPlan.id,
-        credits: selectedPlan.credits,
-        amount,
       });
-      window.location.href = checkoutUrl;
+      window.location.assign(checkoutUrl);
     } catch (err) {
+      if (isAuthError(err)) return;
       const msg = getApiErrorMessage(err, 'Failed to start Stripe checkout');
       setErrorMsg(msg);
       toast.error(msg);

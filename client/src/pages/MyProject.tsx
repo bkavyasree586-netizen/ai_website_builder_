@@ -132,7 +132,7 @@ export default function MyProject() {
                           srcDoc={code}
                           title={`${project.name} preview`}
                           className="w-[400%] h-[400%] origin-top-left pointer-events-none border-none bg-white"
-                          sandbox="allow-scripts allow-same-origin"
+                          sandbox="allow-scripts"
                           style={{ transform: 'scale(0.25)' }}
                         />
                       ) : (

@@ -23,8 +23,8 @@ router.post('/create', requireAuth, createProject);
 router.post('/revision/:projectId', requireAuth, reviseProject);
 router.get('/:projectId', requireAuth, getProject);
 router.put('/save/:projectId', requireAuth, saveProjectCode);
-router.get('/rollback/:projectId/:versionId', requireAuth, rollbackVersion);
-router.get('/publish-toggle/:projectId', requireAuth, togglePublish);
+router.post('/rollback/:projectId/:versionId', requireAuth, rollbackVersion);
+router.patch('/publish-toggle/:projectId', requireAuth, togglePublish);
 router.delete('/:projectId', requireAuth, deleteProject);
 
 export default router;
