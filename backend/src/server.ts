@@ -14,18 +14,29 @@ dotenv.config();
 
 const app = express();
 
-// Enable Cross-Origin Resource Sharing (CORS) for React frontend
 app.use(
   cors({
     origin: (origin, callback) => {
-      const configuredOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
+      // 1. Define allowed origins (strip trailing slashes)
+      const rawClientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+      const configuredOrigins = rawClientUrl
         .split(',')
         .map((value) => value.trim().replace(/\/+$/, ''));
-      if (!origin || configuredOrigins.includes(origin.replace(/\/+$/, ''))) {
+
+      // 2. Normalize incoming request origin
+      const normalizedOrigin = origin ? origin.replace(/\/+$/, '') : null;
+
+      // Allow requests with no origin (like mobile apps, curl, or Postman)
+      if (!normalizedOrigin || configuredOrigins.includes(normalizedOrigin)) {
         callback(null, true);
         return;
       }
-      callback(new Error('Origin is not allowed by CORS'));
+
+      // Log the rejected origin to Render console for debugging
+      console.error(`❌ CORS Blocked Origin: "${origin}". Allowed origins:`, configuredOrigins);
+      
+      // Pass false instead of throwing a raw Error object
+      callback(null, false);
     },
     credentials: true,
   })
