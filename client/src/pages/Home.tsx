@@ -3,6 +3,7 @@ import { Loader2, ArrowRight, WandSparkles, AlertCircle } from 'lucide-react';
 import React, { useState } from "react";
 import { useLocation } from 'react-router-dom';
 import { toast } from 'sonner';
+import LoaderSteps from '../components/LoaderSteps';
 import { createProject } from '../lib/api';
 import { getApiErrorMessage, getStoredToken, isAuthError } from '../lib/axios';
 
@@ -184,6 +185,12 @@ function Home() {
             </button>
           </div>
         </form>
+
+        {loading && (
+          <div className="mt-6 w-full max-w-[620px]">
+            <LoaderSteps />
+          </div>
+        )}
 
         {errorMsg && (
           <div

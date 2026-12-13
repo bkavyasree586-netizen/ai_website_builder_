@@ -8,8 +8,12 @@ import Project from '../models/Project.js';
 import Conversation from '../models/Conversation.js';
 import Version from '../models/Version.js';
 
-// System prompt instructions for OpenRouter AI model
-const SYSTEM_PROMPT = `You are an expert full-stack web developer. Generate complete, valid, single-file HTML code with inline Tailwind CSS (using <script src="https://cdn.tailwindcss.com"></script>). Do NOT wrap in markdown backticks or extra text, return ONLY valid HTML code starting with <!DOCTYPE html>.`;
+const SYSTEM_PROMPT = `Create a polished, responsive website as one complete HTML document.
+Return only HTML, starting with <!DOCTYPE html> and ending with </html>. Do not include
+Markdown fences, explanations, or <think> tags. Include
+<script src="https://cdn.tailwindcss.com"></script> in the head. Use semantic HTML,
+accessible controls, and concise content. Prioritize a clear layout, responsive spacing,
+and a cohesive visual style.`;
 
 type AiMessage = {
   role: 'system' | 'user' | 'assistant';
@@ -40,22 +44,25 @@ async function generateWebsiteCode(messages: AiMessage[]): Promise<string> {
     }>(
       'https://openrouter.ai/api/v1/chat/completions',
       {
-        model: 'deepseek/deepseek-r1-distill-llama-70b',
+        model:
+          process.env.OPENROUTER_MODEL?.trim() || 'google/gemma-4-26b-a4b-it:free',
         messages,
+        max_tokens: 3500,
+        temperature: 0.5,
       },
       {
         headers: {
           Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
         },
-        timeout: 90_000,
+        timeout: 22_000,
       }
     );
   } catch (error) {
     const status = axios.isAxiosError(error) ? error.response?.status : undefined;
     const code = axios.isAxiosError(error) ? error.code : undefined;
     console.error('AI provider request failed:', { status, code });
-    if (code === 'ECONNABORTED') {
+    if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') {
       throw new AiProviderError('AI generation timed out. Please try again.', 504, 'AI_TIMEOUT');
     }
     if (status === 401 || status === 403) {
@@ -84,9 +91,22 @@ async function generateWebsiteCode(messages: AiMessage[]): Promise<string> {
     );
   }
 
-  const trimmedContent = content.trim();
-  const fencedContent = trimmedContent.match(/^```(?:html)?\s*([\s\S]*?)\s*```$/i)?.[1];
-  return (fencedContent ?? trimmedContent).trim();
+  const withoutThinking = content.replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '').trim();
+  const withoutFences = withoutThinking
+    .replace(/^```(?:html)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const htmlStart = /<!doctype\s+html\b|<html\b/i.exec(withoutFences)?.index;
+  const htmlEnd = withoutFences.toLowerCase().lastIndexOf('</html>');
+  if (htmlStart === undefined || htmlEnd < htmlStart) {
+    throw new AiProviderError(
+      'The AI could not create a valid website. Please try again.',
+      502,
+      'AI_INVALID_OUTPUT'
+    );
+  }
+
+  return withoutFences.slice(htmlStart, htmlEnd + '</html>'.length).trim();
 }
 
 function findOwnedProject(projectId: string, userId: string) {
